@@ -28,9 +28,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  route:
+    uses: RISCfuture/ci-workflows/.github/workflows/minerva-route.yml@1.1.0
+    permissions:
+      contents: read
   tests-darwin:
     name: Build and Test (macOS)
-    runs-on: xcode-27
+    # Executes the macOS 27 test bundle, so it needs the macOS 27 pool.
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.macos-27) }}
     steps:
       - uses: actions/checkout@v7.0.1
       # `latest` rather than `latest-stable`: the macOS 27 SDK is what this
@@ -76,6 +82,7 @@ jobs:
         run: swift test -v
   documentation:
     name: Build Documentation
+    if: github.event_name != 'push'
     # macOS: the CoreLocation-gated Location extension is absent from the
     # Linux symbol graph, so its documentation would go unchecked there.
     runs-on: xcode-27

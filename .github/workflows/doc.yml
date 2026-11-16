@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -21,6 +19,8 @@ jobs:
     # Linux symbol graph, so its documentation would be missing there.
     # xcode-27: the package's macOS 27 floor needs the macOS 27 SDK to build.
     runs-on: xcode-27
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: maxim-lobanov/setup-xcode@v1.7.0
@@ -39,6 +39,7 @@ jobs:
           swift package \
            --allow-writing-to-directory ./docs \
            generate-documentation --target SwiftNASR --output-path ./docs \
+           --warnings-as-errors \
            --disable-indexing \
            --transform-for-static-hosting \
            --hosting-base-path SwiftNASR
@@ -71,6 +72,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
