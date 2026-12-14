@@ -128,8 +128,8 @@ extension FormatReport {
   /// Every cycle drops the same handful of records to FAA data that is genuinely malformed — the
   /// CSV terminal comm facility records naming facilities the distribution does not contain — so
   /// failing on a nonzero count would file an issue every cycle and the alert would stop meaning
-  /// anything. Against an earlier run, only an increase is reported; with nothing to compare
-  /// against, any dropped record is.
+  /// anything. Against an earlier run, only records the baseline did not drop are reported; with
+  /// nothing to compare against, any dropped record is.
   fileprivate static func droppedRecordFailure(
     in recordTypes: [String: RecordTypeReport],
     against baseline: FormatReport?
@@ -140,13 +140,11 @@ extension FormatReport {
       return "\(dropped) dropped record\(dropped == 1 ? "" : "s")"
     }
 
-    let risen = recordTypes.compactMap { recordType, report -> String? in
-      let was = baseline.recordTypes[recordType]?.droppedErrors ?? 0
-      guard report.droppedErrors > was else { return nil }
-      return "\(recordType) \(was) -> \(report.droppedErrors)"
+    let newDrops = recordTypes.compactMap { recordType, report -> String? in
+      report.newDrops(since: baseline.recordTypes[recordType]).map { "\(recordType) \($0)" }
     }
-    guard !risen.isEmpty else { return nil }
-    return "dropped records rose: \(risen.sorted().joined(separator: ", "))"
+    guard !newDrops.isEmpty else { return nil }
+    return "new dropped records: \(newDrops.sorted().joined(separator: "; "))"
   }
 }
 
@@ -156,12 +154,16 @@ struct RecordTypeReport: Codable, Sendable {
   /// How many records parsed, or `nil` when the record type parsed to nothing at all.
   let count: Int?
   let droppedErrors: Int
+  /// One entry per dropped record, `null` where the parser could not identify it. Absent from
+  /// reports written before IDs were recorded.
+  let droppedRecordIDs: [String?]?
   let fieldErrors: Int
 
   init(displayName: String, count: Int?, tally: ErrorTally) {
     self.displayName = displayName
     self.count = count
     droppedErrors = tally.droppedRecordCount
+    droppedRecordIDs = tally.droppedRecordIDs.sorted { ($0 ?? "") < ($1 ?? "") }
     fieldErrors = tally.fieldErrorCount
   }
 
@@ -170,6 +172,7 @@ struct RecordTypeReport: Codable, Sendable {
     displayName = try container.decode(String.self, forKey: .displayName)
     count = try container.decodeIfPresent(Int.self, forKey: .count)
     droppedErrors = try container.decode(Int.self, forKey: .droppedErrors)
+    droppedRecordIDs = try container.decodeIfPresent([String?].self, forKey: .droppedRecordIDs)
     fieldErrors = try container.decode(Int.self, forKey: .fieldErrors)
   }
 
@@ -180,11 +183,51 @@ struct RecordTypeReport: Codable, Sendable {
     try container.encode(displayName, forKey: .displayName)
     try container.encode(count, forKey: .count)
     try container.encode(droppedErrors, forKey: .droppedErrors)
+    try container.encodeIfPresent(droppedRecordIDs, forKey: .droppedRecordIDs)
     try container.encode(fieldErrors, forKey: .fieldErrors)
   }
 
   private enum CodingKeys: String, CodingKey {
-    case displayName, count, droppedErrors, fieldErrors
+    case displayName, count, droppedErrors, droppedRecordIDs, fieldErrors
+  }
+}
+
+extension RecordTypeReport {
+  /// How many dropped records listed by ID before the rest are summarized as a count.
+  private static let newDropListLimit = 5
+
+  /// The records this run dropped that `baseline` did not, described for a failure reason, or
+  /// `nil` when there are none.
+  ///
+  /// Drops are matched by record ID, so one record recovering cannot mask another breaking. A
+  /// baseline that predates recorded IDs is compared by count alone.
+  fileprivate func newDrops(since baseline: Self?) -> String? {
+    let baselineIDs: [String?]? = if let baseline { baseline.droppedRecordIDs } else { [] }
+    guard let droppedRecordIDs, let baselineIDs else {
+      let was = baseline?.droppedErrors ?? 0
+      return droppedErrors > was ? "\(was) -> \(droppedErrors)" : nil
+    }
+
+    let new = droppedRecordIDs.removingOccurrences(of: baselineIDs)
+      .map { $0.map { "\u{2018}\($0)\u{2019}" } ?? "(no ID)" }
+      .sorted()
+    guard !new.isEmpty else { return nil }
+
+    let listed = new.prefix(Self.newDropListLimit).joined(separator: ", ")
+    let unlisted = new.count - Self.newDropListLimit
+    return unlisted > 0 ? "\(listed) and \(unlisted) more" : listed
+  }
+}
+
+extension Array where Element: Hashable {
+  /// This array with one occurrence removed for each element of `other`, as a multiset difference.
+  fileprivate func removingOccurrences(of other: [Element]) -> [Element] {
+    var remaining = Dictionary(other.map { ($0, 1) }, uniquingKeysWith: +)
+    return filter { element in
+      guard let count = remaining[element], count > 0 else { return true }
+      remaining[element] = count - 1
+      return false
+    }
   }
 }
 

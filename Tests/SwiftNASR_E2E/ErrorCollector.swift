@@ -2,9 +2,12 @@ import Foundation
 import Synchronization
 import SwiftNASR
 
-/// How many errors of each kind one record type produced, with a few sample messages of each.
+/// How many errors of each kind one record type produced, with a few sample messages of each and
+/// the ID of every dropped record.
 struct ErrorTally: Sendable {
   var droppedRecordCount = 0
+  /// One entry per dropped record; `nil` for a record the parser could not identify.
+  var droppedRecordIDs: [String?] = []
   var fieldErrorCount = 0
   var droppedRecordSamples: [String] = []
   var fieldErrorSamples: [String] = []
@@ -32,6 +35,7 @@ final class ErrorCollector: Sendable {
       switch error {
         case .recordError:
           tally.droppedRecordCount += 1
+          tally.droppedRecordIDs.append(error.recordID)
           append(error, to: &tally.droppedRecordSamples)
         case .fieldError:
           tally.fieldErrorCount += 1
@@ -53,6 +57,14 @@ extension RecordParseError {
     switch self {
       case let .recordError(recordType, _, _): recordType
       case let .fieldError(recordType, _, _, _, _): recordType
+    }
+  }
+
+  /// The ID of the record the error was reported against, where the parser could tell.
+  var recordID: String? {
+    switch self {
+      case let .recordError(_, recordID, _): recordID
+      case let .fieldError(_, recordID, _, _, _): recordID
     }
   }
 }
